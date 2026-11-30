@@ -275,7 +275,7 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
         s"$extraNewline\n.. seealso::\n${seeAlso.result}"
     }.mkString("\n")
 
-    out.putsLines("", "\"\"\"" + PythonCompiler.escapeDocstring(docStr + refStr) + "\"\"\"")
+    out.putsLines("", "\"\"\"" + escapeDocstring(docStr + refStr) + "\"\"\"")
   }
 
   override def attrParseHybrid(leProc: () => Unit, beProc: () => Unit): Unit = {
@@ -971,21 +971,18 @@ object PythonCompiler extends LanguageCompilerStatic
 
   def privateMemberName(id: Identifier): String = s"self.${idToStr(id)}"
 
-  private val DocstringQuoteRe = "\"(?=\"\"|\"*\\z)".r
+  private val ReDocstringQuote = "\"(?=\"\"|\"*\\z)".r
 
   /**
-    * Escapes text for the body of a non-raw `"""` docstring, so that the
-    * docstring evaluates to exactly the given text. Backslashes are doubled
-    * (otherwise `\d` gives "SyntaxWarning: invalid escape sequence" and `\n`
-    * silently becomes a newline). CR and NUL are escaped, since Python would
-    * normalise a raw CR to LF and rejects NUL in source. Quotes are escaped
-    * only where needed: the first quote of every `"""` (so it can't end the
-    * docstring early), and any quotes at the very end (so they can't merge
-    * with the closing delimiter).
+    * Escapes text for inclusion in a non-raw `"""` docstring, so that it
+    * evaluates to exactly the given text. Quotes are only escaped where they
+    * would otherwise form `"""` or merge with the closing delimiter.
+    * @param text docstring contents
+    * @return escaped docstring contents
     */
   def escapeDocstring(text: String): String = {
     val escaped = text.replace("\\", "\\\\").replace("\r", "\\r").replace("\u0000", "\\x00")
-    DocstringQuoteRe.replaceAllIn(escaped, "\\\\\"")
+    ReDocstringQuote.replaceAllIn(escaped, "\\\\\"")
   }
 
   override def kstreamName: String = "KaitaiStream"
