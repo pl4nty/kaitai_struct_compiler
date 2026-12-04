@@ -273,12 +273,14 @@ class LuaCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
   override def instanceReturn(instName: InstanceIdentifier, attrType: DataType, isNullable: Boolean): Unit =
     out.puts(s"return ${privateMemberName(instName)}")
 
-  override def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(Long, EnumValueSpec)]): Unit = {
+  override def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(BigInt, EnumValueSpec)]): Unit = {
     importList.add("local enum = require(\"enum\")")
 
     out.puts(s"${types2class(curClass)}.${type2class(enumName)} = enum.Enum {")
     out.inc
-    enumColl.foreach { case (id, label) => out.puts(s"${label.name} = ${translator.doIntLiteral(id)},") }
+    enumColl.foreach { case (id, label) =>
+      out.puts(s"${label.name} = ${translator.doIntLiteral(id)},")
+    }
     out.dec
     out.puts("}")
     out.puts
@@ -444,10 +446,9 @@ class LuaCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     err: ValidationNotInEnumError,
     useIo: Boolean
   ): Unit = {
-    // NOTE: this condition works for now because we haven't implemented
-    // https://github.com/kaitai-io/kaitai_struct/issues/778 for Lua yet, but
-    // it will need to be changed when we do.
-    attrValidate(attr, s"${translator.translate(valueExpr)} == nil", err, useIo, valueExpr, None)
+    importList.add("local enum = require(\"enum\")")
+
+    attrValidate(attr, s"not enum.is_defined(${translator.translate(valueExpr)})", err, useIo, valueExpr, None)
   }
 
   private def attrValidate(

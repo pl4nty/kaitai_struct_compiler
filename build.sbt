@@ -71,7 +71,7 @@ lazy val compiler = crossProject(JSPlatform, JVMPlatform).
 
     libraryDependencies ++= Seq(
       "com.github.scopt" %%% "scopt" % "4.1.0",
-      "com.lihaoyi" %%% "fastparse" % "2.3.3",
+      "com.lihaoyi" %%% "fastparse" % "3.1.1",
       "org.yaml" % "snakeyaml" % "2.0"
     )
   ).
@@ -153,6 +153,11 @@ lazy val compiler = crossProject(JSPlatform, JVMPlatform).
 
     debianPackageDependencies := Seq("java8-runtime-headless"),
 
+    // Debian reads `2.0.0-alpha.1` as upstream version `2.0.0` with Debian
+    // revision `alpha.1`, which dpkg considers newer than the `2.0.0` release.
+    // `2.0.0~alpha.1` is considered older.
+    Debian / version := version.value.replaceFirst("-", "~"),
+
     Linux / packageSummary := s"compiler to generate binary data parsers in $TARGET_LANGS",
     Windows / packageSummary := "Kaitai Struct compiler",
     Linux / packageDescription :=
@@ -166,8 +171,9 @@ lazy val compiler = crossProject(JSPlatform, JVMPlatform).
        | formats description.""".stripMargin,
     Windows / packageDescription := s"Compiler to translate Kaitai Struct (.ksy) files into $TARGET_LANGS source code",
 
-    // Fix version for Windows: Wix doesn't allow stuff like "-SNAPSHOT" to appear in the version
-    Windows / version := VERSION.replace("-SNAPSHOT", ""),
+    // WiX only accepts numeric versions, so drop any suffix starting with `-`
+    // (e.g. `-SNAPSHOT` or `-alpha.1`)
+    Windows / version := VERSION.replaceAll("-.*$", ""),
 
     wixProductId := "ddcf06bc-fd48-434b-93db-1e97ba8d13a7",
     wixProductUpgradeId := "63e85f5f-7680-4b3e-9bb9-dea0f70e970a",
@@ -251,9 +257,12 @@ lazy val buildNpmPackageTask = Def.task {
   Files.copy(new File("js/README.md").toPath, readMeFile.toPath, StandardCopyOption.REPLACE_EXISTING)
 
   val packageJsonTmpl = IO.read(new File("js/package.json"), UTF8)
+  // npm versions need three components (`0.12-SNAPSHOT...` becomes
+  // `0.12.0-SNAPSHOT...`, `2.0.0-SNAPSHOT...` stays as it is)
+  val npmVersion = version.value.replaceFirst("""^(\d+\.\d+)-SNAPSHOT""", "$1.0-SNAPSHOT")
   val packageJsonContents = packageJsonTmpl.replaceFirst(
     "\"version\": \".*?\"",
-    "\"version\": \"" + version.value.replace("-SNAPSHOT", ".0-SNAPSHOT") + "\""
+    "\"version\": \"" + npmVersion + "\""
   )
 
   IO.write(packageJsonFile, packageJsonContents, UTF8)
