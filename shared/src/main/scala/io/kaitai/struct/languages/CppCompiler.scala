@@ -228,26 +228,37 @@ class CppCompiler(
   }
 
   override def classDestructorHeader(name: List[String], parentType: DataType, topClassName: List[String]): Unit = {
-    ensureMode(PrivateAccess)
-    outHdr.puts("void _clean_up();")
+    if (config.cppConfig.pointers == CppRuntimeConfig.RawPointers) {
+      ensureMode(PrivateAccess)
+      outHdr.puts("void _clean_up();")
+    }
     ensureMode(PublicAccess)
     outHdr.puts(s"~${types2class(List(name.last))}();")
 
     outSrc.puts
-    outSrc.puts(s"${types2class(name)}::~${types2class(List(name.last))}() {")
-    outSrc.inc
-    outSrc.puts("_clean_up();")
-    outSrc.dec
-    outSrc.puts("}")
-    outSrc.puts
-    outSrc.puts(s"void ${types2class(name)}::_clean_up() {")
-    outSrc.inc
+    if (config.cppConfig.pointers == CppRuntimeConfig.RawPointers) {
+      outSrc.puts(s"${types2class(name)}::~${types2class(List(name.last))}() {")
+      outSrc.inc
+      outSrc.puts("_clean_up();")
+      outSrc.dec
+      outSrc.puts("}")
+      outSrc.puts
+      outSrc.puts(s"void ${types2class(name)}::_clean_up() {")
+      outSrc.inc
+    } else {
+      outSrc.puts(s"${types2class(name)}::~${types2class(List(name.last))}() {}")
+    }
   }
 
-  override def classDestructorFooter = classConstructorFooter
+  override def classDestructorFooter: Unit = {
+    if (config.cppConfig.pointers != CppRuntimeConfig.RawPointers)
+      return
+
+    classConstructorFooter
+  }
 
   override def runRead(name: List[String]): Unit = {
-    val wrapToTryCatch = (config.cppConfig.pointers == CppRuntimeConfig.RawPointers);
+    val wrapToTryCatch = (config.cppConfig.pointers == CppRuntimeConfig.RawPointers)
     if (wrapToTryCatch) {
       outSrc.puts
       outSrc.puts("try {")
@@ -306,7 +317,7 @@ class CppCompiler(
   override def attributeDeclaration(attrName: Identifier, attrType: DataType, isNullable: Boolean): Unit = {
     ensureMode(PrivateAccess)
     outHdr.puts(s"${kaitaiType2NativeType(attrType)} ${privateMemberName(attrName)};")
-    declareNullFlag(attrName, isNullable)
+    declareNullFlag(attrName, attrType, isNullable)
   }
 
   def ensureMode(newMode: AccessMode): Unit = {
@@ -324,7 +335,8 @@ class CppCompiler(
 
   override def attributeReader(attrName: Identifier, attrType: DataType, isNullable: Boolean): Unit = {
     ensureMode(PublicAccess)
-    outHdr.puts(s"${kaitaiType2NativeType(attrType.asNonOwning())} ${publicMemberName(attrName)}() const { return ${nonOwningPointer(attrName, attrType)}; }")
+    val ret = nonOwningPointer(privateMemberName(attrName), attrType)
+    outHdr.puts(s"${kaitaiType2NativeType(attrType.asNonOwning())} ${publicMemberName(attrName)}() const { return $ret; }")
   }
 
   override def universalDoc(doc: DocSpec): Unit = {
@@ -347,73 +359,56 @@ class CppCompiler(
   }
 
   override def attrInit(attr: AttrLikeSpec): Unit = {
-    attr.dataTypeComposite match {
-      case _: UserType | _: ArrayTypeInStream | OwnedKaitaiStreamType =>
-        // data type will be pointer to user type, std::vector or stream, so we need to init it
-        outSrc.puts(s"${privateMemberName(attr.id)} = $nullPtr;")
-      case _ =>
-        // no init required for value types
-    }
+    // Only owning raw pointers (used in C++98) must be zero-initialized. Fields
+    // of type `std::unique_ptr` (used for all pointers in C++11) don't need to
+    // be initialized to `nullptr`, as this is the default behavior.
+    if (config.cppConfig.pointers != CppRuntimeConfig.RawPointers)
+      return
+
+    // If the data type needs destruction, it means that it's a pointer type and
+    // we want to zero-initialize all pointers - see
+    // https://github.com/kaitai-io/kaitai_struct/issues/244
+    if (needsDestruction(attr.dataTypeComposite))
+      outSrc.puts(s"${privateMemberName(attr.id)} = $nullPtr;")
   }
 
   override def attrDestructor(attr: AttrLikeSpec, id: Identifier): Unit = {
-    val checkLazy = if (attr.isLazy) {
-      Some(calculatedFlagForName(id))
-    } else {
-      None
-    }
-
-    val checkNull = if (attr.isNullableSwitchRaw) {
-      Some(s"!${nullFlagForName(id)}")
-    } else {
-      None
-    }
-
-    val checks: List[String] = List(checkLazy, checkNull).flatten
-
-    if (checks.nonEmpty) {
-      outSrc.puts(s"if (${checks.mkString(" && ")}) {")
-      outSrc.inc
-    }
+    if (config.cppConfig.pointers != CppRuntimeConfig.RawPointers)
+      return
 
     (ExtraAttrs.forAttr(attr, this) ++ List(attr)).foreach { (attr) =>
-      val innerType = attr.dataType match {
-        case st: SwitchType => combineSwitchType(st)
-        case t => t
-      }
-      destructMember(attr.id, innerType, attr.isArray)
-    }
-
-    if (checks.nonEmpty) {
-      outSrc.dec
-      outSrc.puts("}")
+      destructMember(attr.id, attr.dataType, attr.isArray)
     }
   }
 
   def destructMember(id: Identifier, innerType: DataType, isArray: Boolean): Unit = {
-    if (config.cppConfig.pointers != CppRuntimeConfig.RawPointers)
-      return
-
     val ptr = privateMemberName(id)
     val innerNeedsDestruct = needsDestruction(innerType)
 
     if (!isArray && !innerNeedsDestruct)
       return
 
-    outSrc.puts(s"if ($ptr) {")
-    outSrc.inc
-
-    if (isArray && innerNeedsDestruct)
+    if (isArray && innerNeedsDestruct) {
+      outSrc.puts(s"if ($ptr) {")
+      outSrc.inc
       destructVector(kaitaiType2NativeType(innerType), ptr)
-
-    outSrc.puts(s"delete $ptr; $ptr = $nullPtr;")
-    outSrc.dec
-    outSrc.puts("}")
+      outSrc.puts(s"delete $ptr;")
+      outSrc.dec
+      outSrc.puts("}")
+    } else {
+      outSrc.puts(s"delete $ptr;")
+    }
   }
 
-  def needsDestruction(t: DataType): Boolean = t match {
-    case _: UserType | _: ArrayTypeInStream | KaitaiStructType | AnyType | OwnedKaitaiStreamType => true
-    case _ => false
+  def needsDestruction(t: DataType): Boolean = {
+    val combinedType = t match {
+      case st: SwitchType => combineSwitchType(st)
+      case other => other
+    }
+    combinedType match {
+      case _: UserType | _: ArrayTypeInStream | KaitaiStructType | AnyType | OwnedKaitaiStreamType => true
+      case _ => false
+    }
   }
 
   /**
@@ -541,11 +536,21 @@ class CppCompiler(
   override def instanceSetCalculated(instName: InstanceIdentifier): Unit =
     outSrc.puts(s"${calculatedFlagForName(instName)} = true;")
 
-  override def condIfSetNull(instName: Identifier): Unit =
-    outSrc.puts(s"${nullFlagForName(instName)} = true;")
+  override def condIfSetNull(id: Identifier, dataType: DataType): Unit = {
+    // We'll use null flags only for primitive types, not pointers. Pointers in
+    // C++ can already represent the "null" state on their own, so null flags
+    // are redundant and only complicate things, see
+    // https://github.com/kaitai-io/kaitai_struct/issues/1223#issuecomment-2727742506
+    if (needsDestruction(dataType))
+      return
+    outSrc.puts(s"${nullFlagForName(id)} = true;")
+  }
 
-  override def condIfSetNonNull(instName: Identifier): Unit =
-    outSrc.puts(s"${nullFlagForName(instName)} = false;")
+  override def condIfSetNonNull(id: Identifier, dataType: DataType): Unit = {
+    if (needsDestruction(dataType))
+      return
+    outSrc.puts(s"${nullFlagForName(id)} = false;")
+  }
 
   override def condIfHeader(expr: Ast.expr): Unit = {
     outSrc.puts(s"if (${expression(expr)}) {")
@@ -734,7 +739,7 @@ class CppCompiler(
 
   override def userTypeDebugRead(id: String, dataType: DataType, assignType: DataType): Unit = {
     val expr = if (assignType.asCombined != dataType) {
-      s"static_cast<${kaitaiType2NativeType(dataType)}>($id)"
+      s"static_cast<${kaitaiType2NativeType(dataType.asNonOwning())}>(${nonOwningPointer(id, assignType)})"
     } else {
       id
     }
@@ -832,7 +837,7 @@ class CppCompiler(
     ensureMode(PrivateAccess)
     outHdr.puts(s"bool ${calculatedFlagForName(attrName)};")
     outHdr.puts(s"${kaitaiType2NativeType(attrType)} ${privateMemberName(attrName)};")
-    declareNullFlag(attrName, isNullable)
+    declareNullFlag(attrName, attrType, isNullable)
   }
 
   override def instanceHeader(className: List[String], instName: InstanceIdentifier, dataType: DataType, isNullable: Boolean): Unit = {
@@ -857,7 +862,7 @@ class CppCompiler(
   }
 
   override def instanceReturn(instName: InstanceIdentifier, attrType: DataType, isNullable: Boolean): Unit =
-    outSrc.puts(s"return ${nonOwningPointer(instName, attrType)};")
+    outSrc.puts(s"return ${nonOwningPointer(privateMemberName(instName), attrType)};")
 
   override def instanceCalculate(instName: Identifier, dataType: DataType, value: Ast.expr): Unit = {
     if (attrDebugNeeded(instName))
@@ -880,7 +885,7 @@ class CppCompiler(
     handleAssignmentSimple(instName, valExprConverted)
   }
 
-  override def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(Long, EnumValueSpec)]): Unit = {
+  override def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(BigInt, EnumValueSpec)]): Unit = {
     val enumClass = types2class(List(enumName))
 
     outHdr.puts
@@ -996,12 +1001,21 @@ class CppCompiler(
 
   override def paramName(id: Identifier): String = s"p_${idToStr(id)}"
 
-  def declareNullFlag(attrName: Identifier, isNullable: Boolean) = {
+  def declareNullFlag(attrName: Identifier, attrType: DataType, isNullable: Boolean) = {
     if (isNullable) {
-      outHdr.puts(s"bool ${nullFlagForName(attrName)};")
-      ensureMode(PublicAccess)
-      outHdr.puts(s"bool _is_null_${idToStr(attrName)}() { ${publicMemberName(attrName)}(); return ${nullFlagForName(attrName)}; };")
-      ensureMode(PrivateAccess)
+      // See the comment in condIfSetNull() - we use null flags only for
+      // primitive types. For pointers, we simply check whether it's a null
+      // pointer.
+      if (!needsDestruction(attrType)) {
+        outHdr.puts(s"bool ${nullFlagForName(attrName)};")
+        ensureMode(PublicAccess)
+        outHdr.puts(s"bool _is_null_${idToStr(attrName)}() { ${publicMemberName(attrName)}(); return ${nullFlagForName(attrName)}; };")
+        ensureMode(PrivateAccess)
+      } else {
+        ensureMode(PublicAccess)
+        outHdr.puts(s"bool _is_null_${idToStr(attrName)}() { return !${publicMemberName(attrName)}(); };")
+        ensureMode(PrivateAccess)
+      }
     }
   }
 
@@ -1015,22 +1029,22 @@ class CppCompiler(
     case UniqueAndRawPointers => "nullptr"
   }
 
-  def nonOwningPointer(attrName: Identifier, attrType: DataType): String = {
+  def nonOwningPointer(id: String, attrType: DataType): String = {
     config.cppConfig.pointers match {
       case RawPointers =>
-        privateMemberName(attrName)
+        id
       case UniqueAndRawPointers =>
         attrType match {
           case st: SwitchType =>
-            nonOwningPointer(attrName, combineSwitchType(st))
+            nonOwningPointer(id, combineSwitchType(st))
           case t: ComplexDataType =>
             if (t.isOwning) {
-              s"${privateMemberName(attrName)}.get()"
+              s"$id.get()"
             } else {
-              privateMemberName(attrName)
+              id
             }
           case _ =>
-            privateMemberName(attrName)
+            id
         }
     }
   }
@@ -1168,7 +1182,7 @@ object CppCompiler extends LanguageCompilerStatic
         types2class(if (absolute) {
           t.enumSpec.get.name
         } else {
-          t.name
+          t.owner :+ t.name
         })
 
       case at: ArrayType => {

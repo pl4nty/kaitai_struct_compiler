@@ -1,4 +1,4 @@
-name: Publish as @next to npm
+name: Publish to npm as @next
 
 on:
   push:
@@ -18,15 +18,17 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up JDK 25
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: '25'
-      - uses: sbt/setup-sbt@v1
+      - uses: sbt/setup-sbt@6158cb0903b8ceeae04f830055f3155e1b6a5ad7 # v1.5.11
+        with:
+          disk-cache: false
       - name: Prepare source files into the npm package directory
         run: |
           . ./setup_env.sh
@@ -35,7 +37,7 @@ jobs:
             buildNpmJsFile \
             buildNpmPackage
       - name: Store the npm package directory
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: npm-package-dir
           path: js/npm/
@@ -49,15 +51,14 @@ jobs:
       id-token: write  # Required for OIDC (see https://docs.npmjs.com/trusted-publishers)
     steps:
       - name: Download the npm package directory
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: npm-package-dir
           path: js/npm/
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           package-manager-cache: false  # IMPORTANT: prevents potential [cache poisoning](https://docs.zizmor.sh/audits/#cache-poisoning) attacks
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-      - run: |
-          cd js/npm/
-          npm publish --tag next
+      - run: npm publish --tag next
+        working-directory: js/npm/

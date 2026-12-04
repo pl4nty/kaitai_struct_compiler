@@ -50,9 +50,9 @@ class RustCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     outHeader.puts("#![allow(irrefutable_let_patterns)]")
     outHeader.puts("#![allow(unused_comparisons)]")
     outHeader.puts
-    outHeader.puts("extern crate kaitai;")
+    outHeader.puts("extern crate kaitai_struct;")
 
-    importList.add("use kaitai::*;")
+    importList.add("use kaitai_struct::*;")
     importList.add("use std::convert::{TryFrom, TryInto};")
     importList.add("use std::cell::{Ref, Cell, RefCell};")
     importList.add("use std::rc::{Rc, Weak};")
@@ -554,9 +554,7 @@ class RustCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     out.puts(s"Ok(${privateMemberName(instName)})")
   }
 
-  override def enumDeclaration(curClass: List[String],
-                               enumName: String,
-                               enumColl: Seq[(Long, EnumValueSpec)]): Unit = {
+  override def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(BigInt, EnumValueSpec)]): Unit = {
 
     val enumClass = types2class(curClass ::: List(enumName))
 
@@ -1329,7 +1327,7 @@ object RustCompiler
       case t: EnumType =>
         val baseName = t.enumSpec match {
           case Some(spec) => s"${types2class(spec.name)}"
-          case None => s"${types2class(t.name)}"
+          case None => s"${types2class(t.owner :+ t.name)}"
         }
         baseName
 

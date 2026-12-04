@@ -143,8 +143,8 @@ abstract class LanguageCompiler(
   def checkInstanceFooter(): Unit = ???
   def attrCheck(attr: AttrLikeSpec, id: Identifier): Unit = ???
 
-  def condIfSetNull(instName: Identifier): Unit = {}
-  def condIfSetNonNull(instName: Identifier): Unit = {}
+  def condIfSetNull(id: Identifier, dataType: DataType): Unit = {}
+  def condIfSetNonNull(id: Identifier, dataType: DataType): Unit = {}
   def condIfHeader(expr: Ast.expr): Unit
   def condIfFooter: Unit
 
@@ -201,7 +201,7 @@ abstract class LanguageCompiler(
   def instanceHasValueIfHeader(instName: InstanceIdentifier): Unit = {}
   def instanceHasValueIfFooter(): Unit = {}
 
-  def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(Long, EnumValueSpec)]): Unit
+  def enumDeclaration(curClass: List[String], enumName: String, enumColl: Seq[(BigInt, EnumValueSpec)]): Unit
 
   /**
     * Outputs class' attributes sequence identifiers as some sort of an ordered sequence,
@@ -220,12 +220,12 @@ abstract class LanguageCompiler(
     */
   def classToString(toStringExpr: Ast.expr): Unit = {}
 
-  def attrParseIfHeader(id: Identifier, ifExpr: Option[Ast.expr]): Unit = {
+  def attrParseIfHeader(id: Identifier, attrType: DataType, ifExpr: Option[Ast.expr]): Unit = {
     ifExpr match {
       case Some(e) =>
-        condIfSetNull(id)
+        condIfSetNull(id, attrType)
         condIfHeader(e)
-        condIfSetNonNull(id)
+        condIfSetNonNull(id, attrType)
       case None => // ignore
     }
   }

@@ -71,9 +71,9 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     )
     out.inc
     out.puts(
-      "raise Exception(\"Incompatible Kaitai Struct Python API: " +
+      "raise Exception(f\"Incompatible Kaitai Struct Python API: " +
         KSVersion.minimalRuntime +
-        " or later is required, but you have %s\" % (kaitaistruct.__version__))"
+        " or later is required, but you have {kaitaistruct.__version__}\")"
     )
     out.dec
     out.puts
@@ -94,9 +94,7 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     val ioDefaultVal = if (config.readWrite) "=None" else ""
     out.puts(s"def __init__(self$paramsList, _io$ioDefaultVal, _parent=None, _root=None$endianAdd):")
     out.inc
-    // FIXME: remove super() args when dropping support for Python 2 (see
-    // https://pylint.readthedocs.io/en/v2.16.2/user_guide/messages/refactor/super-with-arguments.html)
-    out.puts(s"super(${types2class(typeProvider.nowClass.name, false)}, self).__init__(_io)")
+    out.puts(s"super().__init__(_io)")
     out.puts("self._parent = _parent")
     if (name == rootClassName) {
       out.puts("self._root = _root or self")
@@ -197,9 +195,7 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
       case None =>
         out.puts("def _write__seq(self, io=None):")
         out.inc
-        // FIXME: remove super() args when dropping support for Python 2 (see
-        // https://pylint.readthedocs.io/en/v2.16.2/user_guide/messages/refactor/super-with-arguments.html)
-        out.puts(s"super(${types2class(typeProvider.nowClass.name, false)}, self)._write__seq(io)")
+        out.puts(s"super()._write__seq(io)")
     }
   }
 
@@ -417,9 +413,7 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     val varStr = privateMemberName(varName)
     val ioName = s"_io_${idToStr(varName)}"
 
-    // NOTE: in Python 2, bytes() converts an integer argument to a string (e.g. bytes(12) => '12'),
-    // so we have to use bytearray() instead
-    out.puts(s"$ioName = $kstreamName(BytesIO(bytearray($size)))")
+    out.puts(s"$ioName = $kstreamName(BytesIO(bytes($size)))")
     ioName
   }
 
@@ -547,7 +541,7 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
   // used for all repetitions in _check()
   override def condRepeatCommonHeader(id: Identifier, io: String, dataType: DataType): Unit = {
     // TODO: replace range(len()) with enumerate() (see
-    // https://pylint.readthedocs.io/en/v2.16.2/user_guide/messages/convention/consider-using-enumerate.html)
+    // https://pylint.readthedocs.io/en/v4.0.5/user_guide/messages/convention/consider-using-enumerate.html)
     out.puts(s"for i in range(len(${privateMemberName(id)})):")
     out.inc
     out.puts("pass")
@@ -621,6 +615,12 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
         }
         s"${types2class(t.classSpec.get.name, t.isExternal(typeProvider.nowClass))}($addParams$io$addArgs)"
     }
+  }
+
+  override def createSubstreamFixedSize(id: Identifier, blt: BytesLimitType, io: String, rep: RepeatSpec, defEndian: Option[FixedEndian]): String = {
+    val ioName = s"_io_${idToStr(id)}"
+    out.puts(s"$ioName = $io.substream(${translator.translate(blt.size)})")
+    ioName
   }
 
   override def bytesPadTermExpr(expr0: String, padRight: Option[Int], terminator: Option[Seq[Byte]], include: Boolean) = {
@@ -757,13 +757,15 @@ class PythonCompiler(typeProvider: ClassTypeProvider, config: RuntimeConfig)
     out.dec
   }
 
-  override def enumDeclaration(curClass: String, enumName: String, enumColl: Seq[(Long, String)]): Unit = {
+  override def enumDeclaration(curClass: String, enumName: String, enumColl: Seq[(BigInt, String)]): Unit = {
     importList.add("from enum import IntEnum")
 
     out.puts
     out.puts(s"class ${type2class(enumName)}(IntEnum):")
     out.inc
-    enumColl.foreach { case (id: Long, label: String) => out.puts(s"$label = ${translator.doIntLiteral(id)}") }
+    enumColl.foreach { case (id, label) =>
+      out.puts(s"$label = ${translator.doIntLiteral(id)}")
+    }
     out.dec
   }
 
